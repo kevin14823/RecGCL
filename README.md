@@ -57,4 +57,4 @@ python run_recbole_gnn.py -m RecGCL -d ml-1m \
   --epochs=2 --warm_up_step=1
 ```
 
-For a longer run, keep `epochs` above `warm_up_step` and allow validation to reach the full objective before early stopping. The checked-in model YAML sets these to 10 and 20 respectively. The archived MovieLens run used up to 300 epochs, a 20-epoch warm-up, evaluation every 10 epochs, and 1,000 clusters. [Model settings](recbole_gnn/properties/model/RecGCL.yaml) · [MovieLens run configuration](log/RecGCL/RecGCL-ml-1m.log)
+Omit the two command-line overrides above to use the RecGCL defaults of up to 100 training epochs with a 20-epoch warm-up. To change the limit for a single run, pass an option such as `--epochs=150`. Validation can stop training earlier. The archived MovieLens run used up to 300 epochs, a 20-epoch warm-up, evaluation every 10 epochs, and 1,000 clusters. [Model settings](recbole_gnn/properties/model/RecGCL.yaml) · [MovieLens run configuration](log/RecGCL/RecGCL-ml-1m.log)
