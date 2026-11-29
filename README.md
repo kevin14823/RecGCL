@@ -1,5 +1,3 @@
-# RecGCL
-
 <p align="center">
   <img src="./recgcl-logo.png" alt="RecGCL logo with teal and purple node clusters" width="720">
 </p>
