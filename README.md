@@ -1,5 +1,9 @@
 # RecGCL
 
+<p align="center">
+  <img src="./recgcl-logo.png" alt="RecGCL logo with teal and purple node clusters" width="720">
+</p>
+
 **Contrastive Learning for Recommendation with Semantic Neighbors and Global Structures**  
 KaiWun Chen · M.S. thesis, Computer Science and Information Engineering, National Chung Cheng University · 2025
 
