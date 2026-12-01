@@ -56,17 +56,8 @@ class RecGCL(GeneralGraphRecommender):
 
         self.E_u_0 = nn.Parameter(nn.init.xavier_uniform_(torch.empty(self.n_users, self.latent_dim)))
         self.E_i_0 = nn.Parameter(nn.init.xavier_uniform_(torch.empty(self.n_items, self.latent_dim)))
-        self.G_u_list = [None] * (self.n_layers + 1)
-        self.G_i_list = [None] * (self.n_layers + 1)
-        self.G_u_list[0] = self.E_u_0
-        self.G_i_list[0] = self.E_i_0
 
-        self.E_u_list = [None] * (self.n_layers + 1)
-        self.E_i_list = [None] * (self.n_layers + 1)
-        self.E_u_list[0] = self.E_u_0
-        self.E_i_list[0] = self.E_i_0
-        
-         # SVD-related attributes
+        # SVD-related attributes
         self.q = config['q']  # Number of singular values and vectors
         self.alpha_align = config['alpha_align']
         self.alpha_uniform = config['alpha_uniform']
@@ -121,10 +112,9 @@ class RecGCL(GeneralGraphRecommender):
     def forward(self):
         all_embeddings = self.get_ego_embeddings()
         embeddings_list = [all_embeddings]
-        for layer_idx in range(max(self.n_layers, self.hyper_layers * 2)):
+        for _ in range(max(self.n_layers, self.hyper_layers * 2)):
             all_embeddings = self.gcn_conv(all_embeddings, self.edge_index, self.edge_weight)
             embeddings_list.append(all_embeddings)
-            self.E_u_list[layer_idx], self.E_i_list[layer_idx] = torch.split(all_embeddings, [self.n_users, self.n_items])
 
         lightgcn_all_embeddings = torch.stack(embeddings_list[:self.n_layers + 1], dim=1)
         lightgcn_all_embeddings = torch.mean(lightgcn_all_embeddings, dim=1)
@@ -175,7 +165,7 @@ class RecGCL(GeneralGraphRecommender):
         total_loss = proto_nce_loss + alignment_uniformity_loss
         return total_loss
     
-    def calc_ssl_loss(self, E_u_norm, E_i_norm, user_list, pos_item_list):
+    def calc_ssl_loss(self, E_u_norm, E_i_norm, user_list, pos_item_list, embeddings_list):
         r"""Calculate the loss of self-supervised tasks.
 
         Args:
@@ -183,21 +173,16 @@ class RecGCL(GeneralGraphRecommender):
             E_i_norm (torch.Tensor): Ego embedding of all items in the original graph after forwarding.
             user_list (torch.Tensor): List of the user.
             pos_item_list (torch.Tensor): List of positive examples.
+            embeddings_list: LightGCN layers, starting with the unpropagated embeddings.
 
         Returns:
             torch.Tensor: Loss of self-supervised tasks.
         """
-        # calculate G_u_norm&G_i_norm
-        for layer in range(1, self.n_layers + 1):
-            # svd_adj propagation
-            vt_ei = self.vt @ self.E_i_list[layer - 1]
-            self.G_u_list[layer] = self.u_mul_s @ vt_ei
-            ut_eu = self.ut @ self.E_u_list[layer - 1]
-            self.G_i_list[layer] = self.v_mul_s @ ut_eu
-
-        # aggregate across layer
-        G_u_norm = sum(self.G_u_list)
-        G_i_norm = sum(self.G_i_list)
+        G_u_norm, G_i_norm = self.E_u_0, self.E_i_0
+        for previous_layer in embeddings_list[:self.n_layers]:
+            users, items = previous_layer.split([self.n_users, self.n_items])
+            G_u_norm = G_u_norm + self.u_mul_s @ (self.vt @ items)
+            G_i_norm = G_i_norm + self.v_mul_s @ (self.ut @ users)
 
         neg_score = torch.log(torch.exp(G_u_norm[user_list] @ E_u_norm.T / self.ssl_temp).sum(1) + 1e-8).mean()
         neg_score += torch.log(torch.exp(G_i_norm[pos_item_list] @ E_i_norm.T / self.ssl_temp).sum(1) + 1e-8).mean()
@@ -219,7 +204,7 @@ class RecGCL(GeneralGraphRecommender):
 
         center_embedding = embeddings_list[0]
     
-        ssl_loss = self.calc_ssl_loss(user_all_embeddings, item_all_embeddings, user, pos_item)
+        ssl_loss = self.calc_ssl_loss(user_all_embeddings, item_all_embeddings, user, pos_item, embeddings_list)
         proto_loss = self.ProtoNCE_loss(center_embedding, user, pos_item)
 
         u_embeddings = user_all_embeddings[user]
