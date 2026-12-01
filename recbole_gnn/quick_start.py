@@ -42,23 +42,21 @@ def run_recbole_gnn(model=None, dataset=None, config_file_list=None, config_dict
         raw_item_list = dataset.inter_feat[dataset.iid_field].values
         uid_field = dataset.uid_field
         iid_field = dataset.iid_field
-        n_users = np.unique(dataset.inter_feat[uid_field].values).shape[0]
-        n_items = np.unique(dataset.inter_feat[iid_field].values).shape[0]
+        negative_sampling = config["train_neg_sample_args"] or {}
 
         new_user_list, new_item_list, noise_pairs = add_noise_interactions(
-            raw_user_list, raw_item_list, n_users, n_items, num_noise
+            raw_user_list, raw_item_list, dataset.user_num, dataset.item_num - 1, num_noise,
+            reserve_negative=negative_sampling.get("distribution") in ("uniform", "popularity"),
         )
 
-        if noise_pairs is None or len(noise_pairs) == 0:
-            raise ValueError("ERROR: noise_pairs is empty after add_noise_interactions()!")
-
+        if not noise_pairs:
+            raise ValueError("No noise pairs could be injected. Check num_noise and the users' unseen items.")
         logger.info(f"Generated noise pairs: {len(noise_pairs)}")
 
-        new_inter_feat = pd.DataFrame({
+        dataset.inter_feat = pd.DataFrame({
             uid_field: new_user_list,
             iid_field: new_item_list
         })
-        dataset.inter_feat = new_inter_feat
 
     train_data, valid_data, test_data = data_preparation(config, dataset)
 
@@ -91,25 +89,48 @@ def run_recbole_gnn(model=None, dataset=None, config_file_list=None, config_dict
         'test_result': test_result
     }
 
-def add_noise_interactions(user_list, item_list, n_users, n_items, num_noise):
+def add_noise_interactions(user_list, item_list, n_users, n_items, num_noise, *, reserve_negative=False):
+    """Insert a simulated click after every num_noise real interactions per user.
+
+    Draw with replacement from observed, positive item IDs outside the user's
+    original history. The legacy user/item counts do not define the ID space.
+    """
+    if not isinstance(num_noise, (int, np.integer)) or num_noise <= 0:
+        raise ValueError("num_noise must be a positive integer")
+
     user2items = defaultdict(list)
+    observed_items = set()
     for u, i in zip(user_list, item_list):
         user2items[u].append(i)
+        if i > 0:
+            observed_items.add(i)
+    catalog = sorted(observed_items)
 
     new_user_list = []
     new_item_list = []
     noise_pairs = []
 
     for u, items in user2items.items():
-        count = 0
-        for i in items:
+        seen = {item for item in items if item > 0}
+        unseen_count = len(catalog) - len(seen)
+        draws = len(items) // num_noise
+        candidates = catalog
+        # Sparse users can draw directly from the catalog. For dense users,
+        # materialize the complement once so sampling cannot stall.
+        # RecBole's sampler needs a negative even after all splits are combined.
+        keep_negative = reserve_negative and draws >= unseen_count
+        if draws and (len(seen) >= unseen_count or keep_negative):
+            candidates = [item for item in catalog if item not in seen]
+            if keep_negative and candidates:
+                candidates.pop(random.randrange(len(candidates)))
+
+        for count, i in enumerate(items, start=1):
             new_user_list.append(u)
             new_item_list.append(i)
-            count += 1
-            if count % num_noise == 0:
-                noise_item = random.randint(0, n_items - 1)
-                while noise_item in items:
-                    noise_item = random.randint(0, n_items - 1)
+            if count % num_noise == 0 and candidates:
+                noise_item = random.choice(candidates)
+                while noise_item in seen:
+                    noise_item = random.choice(candidates)
                 new_user_list.append(u)
                 new_item_list.append(noise_item)
                 noise_pairs.append((u, noise_item))
