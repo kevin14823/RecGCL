@@ -642,23 +642,14 @@ class Trainer(AbstractTrainer):
         return result
     
     def compute_alignment_on_noise(self, model, noise_pairs):
-        # forward 拿到最終 embedding
-        user_all_embeddings, item_all_embeddings, _ = model.forward()
-
-        distances = []
-        for (u, i) in noise_pairs:
-            u_emb = user_all_embeddings[u]
-            i_emb = item_all_embeddings[i]
-            dist = torch.norm(u_emb - i_emb, p=2)  # L2 norm
-            distances.append(dist.item())
-            if u >= len(user_all_embeddings) or i >= len(item_all_embeddings):
-                self.logger.info(f"Skipping out-of-range noise pair: ({u}, {i})")
-            continue
-
-        if len(distances) == 0:
+        """Mean squared Euclidean distance over simulated misclicks (Eq. 4.5)."""
+        users, items, _ = model.forward()
+        pairs = torch.as_tensor(noise_pairs, dtype=torch.long, device=users.device)
+        if pairs.numel() == 0:
             return 0.0
-        return float(sum(distances) / len(distances))
-
+        user_ids, item_ids = pairs.unbind(dim=1)
+        differences = users[user_ids] - items[item_ids]
+        return differences.square().sum(dim=1).mean().item()
 
     def _map_reduce(self, result, num_sample):
         gather_result = {}
