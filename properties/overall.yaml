@@ -55,5 +55,4 @@ metric_decimal_place: 4         # (int) The decimal place of metric scores.
 valid_metric: ndcg@10          # (str) The evaluation metric for early stopping.  
 divide: false
 HT_ratio: 0.1
-noise: false
-num_noise: 20
+noise: false  # Set true to add floor(original interaction count / 100) distinct misclicks.
