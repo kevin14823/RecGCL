@@ -1,16 +1,19 @@
 import logging
+import random
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from copy import deepcopy
+from hashlib import sha256
+from itertools import accumulate
 from logging import getLogger
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
 from recbole.utils import init_logger, init_seed, set_color
 
 from recbole_gnn.config import Config
 from recbole_gnn.utils import create_dataset, data_preparation, get_model, get_trainer
-
-
-from collections import defaultdict
-import random
-import torch
-import numpy as np
-import pandas as pd
 
 
 def run_recbole_gnn(model=None, dataset=None, config_file_list=None, config_dict=None, saved=True):
@@ -25,9 +28,6 @@ def run_recbole_gnn(model=None, dataset=None, config_file_list=None, config_dict
         raise ValueError("Your config `enable_sparse` must be `True` or `False` or `None`")
     init_seed(config['seed'], config['reproducibility'])
 
-    num_noise = config['num_noise']
-    noise = config['noise']
-
     # logger initialization
     init_logger(config)
     logger = getLogger()
@@ -37,28 +37,7 @@ def run_recbole_gnn(model=None, dataset=None, config_file_list=None, config_dict
     dataset = create_dataset(config)
     logger.info(dataset)
 
-    if noise:
-        raw_user_list = dataset.inter_feat[dataset.uid_field].values
-        raw_item_list = dataset.inter_feat[dataset.iid_field].values
-        uid_field = dataset.uid_field
-        iid_field = dataset.iid_field
-        negative_sampling = config["train_neg_sample_args"] or {}
-
-        new_user_list, new_item_list, noise_pairs = add_noise_interactions(
-            raw_user_list, raw_item_list, dataset.user_num, dataset.item_num - 1, num_noise,
-            reserve_negative=negative_sampling.get("distribution") in ("uniform", "popularity"),
-        )
-
-        if not noise_pairs:
-            raise ValueError("No noise pairs could be injected. Check num_noise and the users' unseen items.")
-        logger.info(f"Generated noise pairs: {len(noise_pairs)}")
-
-        dataset.inter_feat = pd.DataFrame({
-            uid_field: new_user_list,
-            iid_field: new_item_list
-        })
-
-    train_data, valid_data, test_data = data_preparation(config, dataset)
+    (train_data, valid_data, test_data), noise_pairs = prepare_experiment_data(config, dataset)
 
     init_seed(config['seed'], config['reproducibility'])
     model = get_model(config['model'])(config, train_data.dataset).to(config['device'])
@@ -67,7 +46,7 @@ def run_recbole_gnn(model=None, dataset=None, config_file_list=None, config_dict
     # trainer loading and initialization
     trainer = get_trainer(config['MODEL_TYPE'], config['model'])(config, model)
 
-    if noise:
+    if noise_pairs:
         trainer.noise_pairs = noise_pairs
 
     # model training
@@ -89,85 +68,95 @@ def run_recbole_gnn(model=None, dataset=None, config_file_list=None, config_dict
         'test_result': test_result
     }
 
-def add_noise_interactions(user_list, item_list, n_users, n_items, num_noise, *, reserve_negative=False):
-    """Insert a simulated click after every num_noise real interactions per user.
 
-    Draw with replacement from observed, positive item IDs outside the user's
-    original history. The legacy user/item counts do not define the ID space.
+def add_noise_interactions(
+    user_list, item_list, n_users=None, n_items=None, num_noise=None, *, reserve_negative=False
+):
+    """Add one distinct unseen pair per 100 real interactions, counted dataset-wide.
+
+    The three optional positional arguments support calls using the old interval API.
     """
-    if not isinstance(num_noise, (int, np.integer)) or num_noise <= 0:
-        raise ValueError("num_noise must be a positive integer")
+    users, items = list(user_list), list(item_list)
+    if len(users) != len(items):
+        raise ValueError("User and item lists must have the same length")
 
-    user2items = defaultdict(list)
-    observed_items = set()
-    for u, i in zip(user_list, item_list):
-        user2items[u].append(i)
-        if i > 0:
-            observed_items.add(i)
-    catalog = sorted(observed_items)
+    histories = defaultdict(set)
+    catalog = set()
+    real_count = 0
+    for user, item in zip(users, items):
+        if user > 0 and item > 0:
+            histories[user].add(item)
+            catalog.add(item)
+            real_count += 1
 
-    new_user_list = []
-    new_item_list = []
+    target = real_count // 100
+    if target == 0:
+        return users, items, []
+
+    catalog = sorted(catalog)
+    eligible_users = list(histories)
+    # Give each user one slot per unseen item, less one if BPR needs a negative.
+    capacities = (max(0, len(catalog) - len(histories[u]) - int(reserve_negative))
+                  for u in eligible_users)
+    ends = list(accumulate(capacities))
+    if target > ends[-1]:
+        raise ValueError(f"Cannot inject {target} distinct noise pairs: only {ends[-1]} available")
+
+    slots = random.sample(range(ends[-1]), target)
+    quotas = Counter(eligible_users[bisect_right(ends, slot)] for slot in slots)
     noise_pairs = []
+    for user, quota in quotas.items():
+        seen = histories[user]
+        if len(seen) + quota > len(catalog) // 2:
+            available = [item for item in catalog if item not in seen]
+            chosen = random.sample(available, quota)
+        else:
+            chosen = []
+            while len(chosen) < quota:
+                item = random.choice(catalog)
+                if item not in seen:
+                    seen.add(item)
+                    chosen.append(item)
+        noise_pairs.extend((user, item) for item in chosen)
 
-    for u, items in user2items.items():
-        seen = {item for item in items if item > 0}
-        unseen_count = len(catalog) - len(seen)
-        draws = len(items) // num_noise
-        candidates = catalog
-        # Sparse users can draw directly from the catalog. For dense users,
-        # materialize the complement once so sampling cannot stall.
-        # RecBole's sampler needs a negative even after all splits are combined.
-        keep_negative = reserve_negative and draws >= unseen_count
-        if draws and (len(seen) >= unseen_count or keep_negative):
-            candidates = [item for item in catalog if item not in seen]
-            if keep_negative and candidates:
-                candidates.pop(random.randrange(len(candidates)))
+    users.extend(user for user, _ in noise_pairs)
+    items.extend(item for _, item in noise_pairs)
+    return users, items, noise_pairs
 
-        for count, i in enumerate(items, start=1):
-            new_user_list.append(u)
-            new_item_list.append(i)
-            if count % num_noise == 0 and candidates:
-                noise_item = random.choice(candidates)
-                while noise_item in seen:
-                    noise_item = random.choice(candidates)
-                new_user_list.append(u)
-                new_item_list.append(noise_item)
-                noise_pairs.append((u, noise_item))
 
-    return new_user_list, new_item_list, noise_pairs
+def prepare_experiment_data(config, dataset):
+    if not config['noise']:
+        return data_preparation(config, dataset), []
 
-def objective_function(config_dict=None, config_file_list=None, saved=True):
-    r""" The default objective_function used in HyperTuning
+    original = dataset.inter_feat
+    uid, iid = dataset.uid_field, dataset.iid_field
+    negative_sampling = config['train_neg_sample_args'] or {}
+    _, _, noise_pairs = add_noise_interactions(
+        original[uid], original[iid],
+        reserve_negative=negative_sampling.get('distribution') in ('uniform', 'popularity'),
+    )
+    logger = getLogger()
+    if config['num_noise'] is not None:
+        logger.warning("Ignoring the legacy num_noise interval. Misclicks use 1% of original interactions.")
+    logger.info("Generated %d distinct noise pairs (1%% of real interactions, rounded down).", len(noise_pairs))
+    if not noise_pairs:
+        return data_preparation(config, dataset), []
 
-    Args:
-        config_dict (dict, optional): Parameters dictionary used to modify experiment parameters. Defaults to ``None``.
-        config_file_list (list, optional): Config files used to modify experiment parameters. Defaults to ``None``.
-        saved (bool, optional): Whether to save the model. Defaults to ``True``.
-    """
+    noise = pd.DataFrame(noise_pairs, columns=[uid, iid])
+    if len(original.columns) > 2:
+        # Borrow an interaction context (e.g. timestamp) from the same user.
+        positions = original.groupby(uid, sort=False).indices
+        noise = original.iloc[[random.choice(positions[u]) for u, _ in noise_pairs]].copy()
+        noise[iid] = [i for _, i in noise_pairs]
+    dataset.inter_feat = pd.concat([original, noise], ignore_index=True)
 
-    config = Config(config_dict=config_dict, config_file_list=config_file_list)
-    try:
-        assert config["enable_sparse"] in [True, False, None]
-    except AssertionError:
-        raise ValueError("Your config `enable_sparse` must be `True` or `False` or `None`")
-    init_seed(config['seed'], config['reproducibility'])
-    logging.basicConfig(level=logging.ERROR)
-    dataset = create_dataset(config)
-    train_data, valid_data, test_data = data_preparation(config, dataset)
-    init_seed(config['seed'], config['reproducibility'])
-    model = get_model(config['model'])(config, train_data.dataset).to(config['device'])
-    trainer = get_trainer(config['MODEL_TYPE'], config['model'])(config, model)
-    best_valid_score, best_valid_result = trainer.fit(train_data, valid_data, verbose=False, saved=saved)
-    test_result = trainer.evaluate(test_data, load_best_model=saved)
-
-    return {
-        'model': config['model'],
-        'best_valid_score': best_valid_score,
-        'valid_score_bigger': config['valid_metric_bigger'],
-        'best_valid_result': best_valid_result,
-        'test_result': test_result
-    }
+    # RecBole's split cache key omits noise. Isolate these splits from clean runs.
+    split_config = deepcopy(config)
+    fingerprint = sha256(np.asarray(noise_pairs, dtype='<i8').tobytes()).hexdigest()
+    cache_dir = Path(config['checkpoint_dir']) / ('misclick-1pct-' + fingerprint)
+    split_config['checkpoint_dir'] = str(cache_dir)
+    split_config['dataloaders_save_path'] = None
+    return data_preparation(split_config, dataset), noise_pairs
 
 
 def objective_function(config_dict=None, config_file_list=None, saved=True):
@@ -187,10 +176,12 @@ def objective_function(config_dict=None, config_file_list=None, saved=True):
     init_seed(config['seed'], config['reproducibility'])
     logging.basicConfig(level=logging.ERROR)
     dataset = create_dataset(config)
-    train_data, valid_data, test_data = data_preparation(config, dataset)
+    (train_data, valid_data, test_data), noise_pairs = prepare_experiment_data(config, dataset)
     init_seed(config['seed'], config['reproducibility'])
     model = get_model(config['model'])(config, train_data.dataset).to(config['device'])
     trainer = get_trainer(config['MODEL_TYPE'], config['model'])(config, model)
+    if noise_pairs:
+        trainer.noise_pairs = noise_pairs
     best_valid_score, best_valid_result = trainer.fit(train_data, valid_data, verbose=False, saved=saved)
     test_result = trainer.evaluate(test_data, load_best_model=saved)
 
