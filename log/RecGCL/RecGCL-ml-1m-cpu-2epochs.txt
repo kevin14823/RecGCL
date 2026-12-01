@@ -1,0 +1,181 @@
+RecGCL on MovieLens 1M | CPU training and evaluation
+
+RecGCL commit: 374f8f83620b01310c8e472c3b6d24e245a60471
+RecBole v1.2.1 commit: 9a6f63d8d4a5b989fe27955a833f813a6d86041e
+The RecGCL trainer/*.py and evaluator/*.py modules were copied into the corresponding RecBole package directories before editable installation, as specified in the RecGCL README.
+
+Python 3.10.22 | Linux x86_64 | CPU
+recbole==1.2.1
+torch==2.5.1+cpu
+torch-geometric==2.6.1
+torch-scatter==2.1.2+pt25cpu
+torch-sparse==0.6.18+pt25cpu
+faiss-cpu==1.9.0.post1
+numpy==1.26.4
+scipy==1.13.1
+pandas==2.3.3
+scikit-learn==1.7.2
+
+Command (from the RecGCL repository root, with the environment activated)
+OMP_NUM_THREADS=6 MKL_NUM_THREADS=6 OPENBLAS_NUM_THREADS=1 python -u run_recbole_gnn.py -m RecGCL -d ml-1m --config_files 'properties/overall.yaml recbole_gnn/properties/model/RecGCL.yaml' --epochs=2 --warm_up_step=1 --use_gpu=False --enable_sparse=True --train_batch_size=2048
+
+RecBole run log
+
+Sun 29 Nov 2026 16:10:31 INFO  
+General Hyper Parameters:
+gpu_id = 0
+use_gpu = False
+seed = 2020
+state = INFO
+reproducibility = True
+data_path = dataset/ml-1m
+checkpoint_dir = saved
+show_progress = True
+save_dataset = False
+dataset_save_path = None
+save_dataloaders = False
+dataloaders_save_path = None
+log_wandb = False
+
+Training Hyper Parameters:
+epochs = 2
+train_batch_size = 2048
+learner = adam
+learning_rate = 0.001
+train_neg_sample_args = {'distribution': 'uniform', 'sample_num': 1, 'alpha': 1.0, 'dynamic': False, 'candidate_num': 0}
+eval_step = 1
+stopping_step = 2
+clip_grad_norm = None
+weight_decay = 0.0
+loss_decimal_place = 4
+
+Evaluation Hyper Parameters:
+eval_args = {'split': {'RS': [0.8, 0.1, 0.1]}, 'order': 'RO', 'group_by': 'user', 'mode': {'valid': 'full', 'test': 'full'}}
+repeatable = False
+metrics = ['Recall', 'NDCG', 'Hit', 'Precision']
+topk = [10, 20]
+valid_metric = ndcg@10
+valid_metric_bigger = True
+eval_batch_size = 8196
+metric_decimal_place = 4
+
+Dataset Hyper Parameters:
+field_separator = 	
+seq_separator =  
+USER_ID_FIELD = user_id
+ITEM_ID_FIELD = item_id
+RATING_FIELD = rating
+TIME_FIELD = timestamp
+seq_len = None
+LABEL_FIELD = label
+threshold = None
+NEG_PREFIX = neg_
+load_col = {'inter': ['user_id', 'item_id']}
+unload_col = None
+unused_col = None
+additional_feat_suffix = None
+rm_dup_inter = None
+val_interval = None
+filter_inter_by_user_or_item = True
+user_inter_num_interval = [0,inf)
+item_inter_num_interval = [0,inf)
+alias_of_user_id = None
+alias_of_item_id = None
+alias_of_entity_id = None
+alias_of_relation_id = None
+preload_weight = None
+normalize_field = None
+normalize_all = None
+ITEM_LIST_LENGTH_FIELD = item_length
+LIST_SUFFIX = _list
+MAX_ITEM_LIST_LENGTH = 50
+POSITION_FIELD = position_id
+HEAD_ENTITY_ID_FIELD = head_id
+TAIL_ENTITY_ID_FIELD = tail_id
+RELATION_ID_FIELD = relation_id
+ENTITY_ID_FIELD = entity_id
+benchmark_filename = None
+
+Other Hyper Parameters: 
+worker = 0
+wandb_project = recbole
+shuffle = True
+require_pow = True
+enable_amp = False
+enable_scaler = False
+transform = None
+numerical_features = []
+discretization = None
+kg_reverse_r = False
+entity_kg_num_interval = [0,inf)
+relation_kg_num_interval = [0,inf)
+MODEL_TYPE = ModelType.GENERAL
+embedding_size = 64
+n_layers = 2
+reg_weight = 0.0001
+ssl_temp = 0.8
+ssl_reg = 1e-07
+hyper_layers = 1
+alpha = 1
+proto_reg = 8e-08
+num_clusters = 100
+m_step = 1
+warm_up_step = 1
+lambda = 0.1
+eps = 0.2
+temperature = 0.2
+layer_cl = 1
+q = 5
+alpha_align = 1
+alpha_uniform = 1
+divide = False
+HT_ratio = 0.1
+noise = False
+num_noise = 20
+enable_sparse = True
+MODEL_INPUT_TYPE = InputType.PAIRWISE
+eval_type = EvaluatorType.RANKING
+single_spec = True
+local_rank = 0
+device = cpu
+valid_neg_sample_args = {'distribution': 'uniform', 'sample_num': 'none'}
+test_neg_sample_args = {'distribution': 'uniform', 'sample_num': 'none'}
+
+
+Sun 29 Nov 2026 16:10:34 INFO  ml-1m
+The number of users: 6041
+Average actions of users: 165.5975165562914
+The number of items: 3707
+Average actions of items: 269.88909875876953
+The number of inters: 1000209
+The sparsity of the dataset: 95.53358229599758%
+Remain Fields: ['user_id', 'item_id']
+Sun 29 Nov 2026 16:10:35 INFO  [Training]: train_batch_size = [2048] train_neg_sample_args: [{'distribution': 'uniform', 'sample_num': 1, 'alpha': 1.0, 'dynamic': False, 'candidate_num': 0}]
+Sun 29 Nov 2026 16:10:35 INFO  [Evaluation]: eval_batch_size = [8196] eval_args: [{'split': {'RS': [0.8, 0.1, 0.1]}, 'order': 'RO', 'group_by': 'user', 'mode': {'valid': 'full', 'test': 'full'}}]
+Sun 29 Nov 2026 16:10:37 INFO  RecGCL(
+  (user_embedding): Embedding(6041, 64)
+  (item_embedding): Embedding(3707, 64)
+  (gcn_conv): LightGCNConv(64)
+  (mf_loss): BPRLoss()
+  (reg_loss): EmbLoss()
+)
+Trainable parameters: 1247744
+Sun 29 Nov 2026 16:10:37 INFO  Running E-step ! 
+Sun 29 Nov 2026 16:10:37 INFO  Loading faiss with AVX512 support.
+Sun 29 Nov 2026 16:10:37 INFO  Successfully loaded faiss with AVX512 support.
+Sun 29 Nov 2026 16:11:46 INFO  epoch 0 training [time: 68.95s, train_loss1: 178.5641, train_loss2: 0.0009]
+Sun 29 Nov 2026 16:11:46 INFO  epoch 0 evaluating [time: 0.44s, valid_score: 0.105800]
+Sun 29 Nov 2026 16:11:46 INFO  valid result: 
+recall@10 : 0.0675    recall@20 : 0.1135    ndcg@10 : 0.1058    ndcg@20 : 0.1131    hit@10 : 0.4818    hit@20 : 0.6267    precision@10 : 0.0858    precision@20 : 0.0734
+Sun 29 Nov 2026 16:11:46 INFO  Saving current: saved/RecGCL-Nov-29-2026_16-10-37.pth
+Sun 29 Nov 2026 16:11:46 INFO  Saving current best: saved/RecGCL-Nov-29-2026_16-10-37.pth
+Sun 29 Nov 2026 16:11:46 INFO  Running E-step ! 
+Sun 29 Nov 2026 16:13:14 INFO  epoch 1 training [time: 87.44s, train_loss1: 150.0176, train_loss2: 0.0010, train_loss3: -594.4560]
+Sun 29 Nov 2026 16:13:14 INFO  epoch 1 evaluating [time: 0.60s, valid_score: 0.107600]
+Sun 29 Nov 2026 16:13:14 INFO  valid result: 
+recall@10 : 0.0685    recall@20 : 0.1149    ndcg@10 : 0.1076    ndcg@20 : 0.1149    hit@10 : 0.4864    hit@20 : 0.6301    precision@10 : 0.0876    precision@20 : 0.0748
+Sun 29 Nov 2026 16:13:15 INFO  Saving current: saved/RecGCL-Nov-29-2026_16-10-37.pth
+Sun 29 Nov 2026 16:13:15 INFO  Saving current best: saved/RecGCL-Nov-29-2026_16-10-37.pth
+Sun 29 Nov 2026 16:13:15 INFO  Loading model structure and parameters from saved/RecGCL-Nov-29-2026_16-10-37.pth
+Sun 29 Nov 2026 16:13:15 INFO  best valid : OrderedDict([('recall@10', 0.0685), ('recall@20', 0.1149), ('ndcg@10', 0.1076), ('ndcg@20', 0.1149), ('hit@10', 0.4864), ('hit@20', 0.6301), ('precision@10', 0.0876), ('precision@20', 0.0748)])
+Sun 29 Nov 2026 16:13:15 INFO  test result: OrderedDict([('recall@10', 0.0722), ('recall@20', 0.1196), ('ndcg@10', 0.128), ('ndcg@20', 0.1299), ('hit@10', 0.5015), ('hit@20', 0.6348), ('precision@10', 0.1037), ('precision@20', 0.085)])
