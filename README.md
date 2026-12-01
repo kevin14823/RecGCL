@@ -40,7 +40,7 @@ The four linked logs print `NCL` as the model name. Their final test scores matc
 Two further experiments examine who benefits and how the model responds to noisy feedback.
 
 - **User activity.** On Amazon Appliances, the top 10% of evaluated users by interaction count reached Recall@10 of 0.1252, compared with 0.0968 for the best baseline (LightGCL). The remaining 90% reached 0.2429, compared with 0.2037 for SGL. [Group evaluator](evaluator/evaluator.py) · [Group results](log/RecGCL/RecGCL_head%3D0.1-Amazon_Appliances.log)
-- **Simulated misclicks.** The experiment injects previously unobserved user–item pairs before splitting the data. It tracks how far apart those pairs land in embedding space. The checked-in trainer logs mean Euclidean distance, while Equation 4.5 in the thesis specifies mean squared distance. [Noise injection](recbole_gnn/quick_start.py) · [Distance calculation](trainer/trainer.py#L644)
+- **Simulated misclicks.** Pass `--noise=True` to add one distinct, previously unobserved user–item pair per 100 original interactions, counted across the dataset before splitting. This adds 10,002 pairs on MovieLens 1M and 6,027 on Amazon Appliances. The archived misclick runs used per-user intervals and recorded 47,316 and 5,038 pairs, respectively. It tracks how far apart those pairs land in embedding space. The checked-in trainer logs mean Euclidean distance, while Equation 4.5 in the thesis specifies mean squared distance. [Noise injection](recbole_gnn/quick_start.py) · [Distance calculation](trainer/trainer.py#L644)
 
 ## Run on MovieLens 1M
 
