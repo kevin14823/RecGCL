@@ -354,7 +354,7 @@ class HyperTuning(object):
         self.model = model
         self.score_list.append(score)
 
-        if not self.best_score:
+        if self.best_score is None:
             self.best_score = score
             self.best_params = params
             self._print_result(result_dict)
