@@ -31,7 +31,7 @@ import torch.cuda.amp as amp
 
 from recbole.data.interaction import Interaction
 from recbole.data.dataloader import FullSortEvalDataLoader
-from recbole.evaluator import Evaluator, Collector
+from recbole.evaluator import Evaluator, Collector, smaller_metrics
 from recbole.utils import (
     ensure_dir,
     get_local_time,
@@ -122,6 +122,9 @@ class Trainer(AbstractTrainer):
         self.clip_grad_norm = config["clip_grad_norm"]
         self.valid_metric = config["valid_metric"].lower()
         self.valid_metric_bigger = config["valid_metric_bigger"]
+        if self.valid_metric.startswith(("head/", "tail/")):
+            metric = self.valid_metric.split("/", 1)[1].split("@", 1)[0]
+            self.valid_metric_bigger = metric not in smaller_metrics
         self.test_batch_size = config["eval_batch_size"]
         self.gpu_available = torch.cuda.is_available() and config["use_gpu"]
         self.device = config["device"]
@@ -284,6 +287,8 @@ class Trainer(AbstractTrainer):
             valid_data, load_best_model=False, show_progress=show_progress, test=False
         )
         valid_score = calculate_valid_score(valid_result, self.valid_metric)
+        if self.valid_metric.startswith(("head/", "tail/")) and not np.isfinite(valid_score):
+            raise ValueError(f"Validation metric {self.valid_metric} is undefined for this split")
         return valid_score, valid_result
 
     def _save_checkpoint(self, epoch, verbose=True, **kwargs):
@@ -342,8 +347,8 @@ class Trainer(AbstractTrainer):
         self.logger.info(message_output)
 
     def _check_nan(self, loss):
-        if torch.isnan(loss):
-            raise ValueError("Training loss is nan")
+        if not torch.isfinite(loss).all():
+            raise ValueError("Training loss is not finite (NaN or infinity)")
 
     def _generate_train_loss_output(self, epoch_idx, s_time, e_time, losses):
         des = self.config["loss_decimal_place"] or 4
@@ -618,13 +623,24 @@ class Trainer(AbstractTrainer):
                     set_color("GPU RAM: " + get_gpu_usage(self.device), "yellow")
                 )
             self.eval_collector.eval_batch_collect(
-                scores, interaction, positive_u, positive_i
+                scores, interaction, positive_u, positive_i,
+                row_idx=None if isinstance(eval_data, FullSortEvalDataLoader) else batched_data[1],
             )
         self.eval_collector.model_collect(self.model)
         struct = self.eval_collector.get_data_struct()
+        distributed = not self.config["single_spec"]
+        if distributed and self.config["divide"]:
+            # Calculate group metrics on all evaluation rows, including groups
+            # that may be absent on one rank.
+            local_rows = struct.evaluation_rows()
+            all_rows = [None] * torch.distributed.get_world_size()
+            torch.distributed.all_gather_object(all_rows, local_rows)
+            for key in local_rows:
+                struct.set(key, torch.cat([rows[key] for rows in all_rows]))
+
         result = self.evaluator.evaluate(struct)
 
-        if not self.config["single_spec"]:
+        if distributed and not self.config["divide"]:
             result = self._map_reduce(result, num_sample)
 
         # ----------------------------------------------------------------
