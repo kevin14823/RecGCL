@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 
+import math
+
 import torch
 import torch.nn.functional as F
 
@@ -189,8 +191,14 @@ class RecGCL(GeneralGraphRecommender):
             G_u_norm = G_u_norm + self.u_mul_s @ (self.vt @ items)
             G_i_norm = G_i_norm + self.v_mul_s @ (self.ut @ users)
 
-        neg_score = torch.log(torch.exp(G_u_norm[user_list] @ E_u_norm.T / self.ssl_temp).sum(1) + 1e-8).mean()
-        neg_score += torch.log(torch.exp(G_i_norm[pos_item_list] @ E_i_norm.T / self.ssl_temp).sum(1) + 1e-8).mean()
+        def log_partition(global_batch, local_embeddings):
+            logits = (global_batch @ local_embeddings.T) / self.ssl_temp
+            log_sum = torch.logsumexp(logits, dim=1)
+            # Include the original epsilon in log space.
+            return torch.logaddexp(log_sum, log_sum.new_tensor(math.log(1e-8))).mean()
+
+        neg_score = log_partition(G_u_norm[user_list], E_u_norm)
+        neg_score += log_partition(G_i_norm[pos_item_list], E_i_norm)
         pos_score = (torch.clamp((G_u_norm[user_list] * E_u_norm[user_list]).sum(1) / self.ssl_temp, -5.0, 5.0)).mean() + (
             torch.clamp((G_i_norm[pos_item_list] * E_i_norm[pos_item_list]).sum(1) / self.ssl_temp, -5.0, 5.0)).mean()
         ssl_loss = -pos_score + neg_score
