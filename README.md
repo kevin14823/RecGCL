@@ -21,7 +21,7 @@ RecGCL achieved the highest Recall@10 among the seven models on all three sparse
 | --- | --- |
 | [Graph encoder and global view](recbole_gnn/model/general_recommender/recgcl.py) | Averages LightGCN embeddings across layers for ranking. Following LightGCL, it factors the degree-normalized training interaction matrix once with `torch.svd_lowrank` and applies the factors directly to construct global views. |
 | [Semantic prototypes and embedding losses](recbole_gnn/model/general_recommender/recgcl.py#L135) | Adapts NCL’s prototype objective. FAISS clusters user and item embeddings separately. Each node is contrasted against the centroids of its own type. Alignment brings observed user–item pairs together, and uniformity spreads user embeddings within a minibatch. |
-| [Training schedule](recbole_gnn/trainer.py#L204) | `RecGCLTrainer` refreshes cluster assignments every `m_step` epochs. During warm-up it optimizes regularized BPR and the global contrastive loss. After warm-up it adds the prototype, alignment, and uniformity terms. |
+| [Training schedule](recbole_gnn/trainer.py#L204) | `RecGCLTrainer` refreshes cluster assignments every `m_step` epochs. During warm-up it optimizes regularized BPR and the global contrastive loss. After warm-up it adds the prototype, alignment, and uniformity terms. Warm-up validation scores are logged. Only full-objective epochs compete for the best checkpoint and count toward early stopping. A run scheduled entirely within warm-up returns its final epoch. |
 | [Full-sort prediction](recbole_gnn/model/general_recommender/recgcl.py#L252) | Caches user and item embeddings across evaluation batches and scores each batch of users against the item catalog with one matrix multiplication. |
 
 ## Thesis results
@@ -35,7 +35,7 @@ The evaluation used a random 80/10/10 train/validation/test split within each us
 | [Yelp2018](log/RecGCL/RecGCL-yelp2018.log) | 0.0448 | 0.0287 (LightGCN) | +56.1% | 0.0240 |
 | [MovieLens 1M](log/RecGCL/RecGCL-ml-1m.log) | 0.1849 | 0.1981 (XSimGCL) | −6.7% | 0.2838 |
 
-The four linked logs print `NCL` as the model name. Their final test scores match the RecGCL column in the thesis. The model registered in this checkout is `RecGCL`. [Baseline and experiment logs](log/)
+The four linked logs print `NCL` as the model name. Their final test scores match the RecGCL column in the thesis. The table preserves the archived results. This checkout disables LightGCL edge dropout and NGCF message dropout during evaluation, so fresh baseline scores can differ. The model registered in this checkout is `RecGCL`. [Baseline and experiment logs](log/)
 
 Two further experiments examine who benefits and how the model responds to noisy feedback.
 
