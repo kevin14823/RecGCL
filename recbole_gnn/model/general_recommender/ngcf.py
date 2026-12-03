@@ -94,7 +94,7 @@ class NGCF(GeneralGraphRecommender):
         for gnn in self.GNNlayers:
             all_embeddings = gnn(all_embeddings, edge_index, edge_weight)
             all_embeddings = nn.LeakyReLU(negative_slope=0.2)(all_embeddings)
-            all_embeddings = nn.Dropout(self.message_dropout)(all_embeddings)
+            all_embeddings = F.dropout(all_embeddings, p=self.message_dropout, training=self.training)
             all_embeddings = F.normalize(all_embeddings, p=2, dim=1)
             embeddings_list += [all_embeddings]  # storage output embedding of each layer
         ngcf_all_embeddings = torch.cat(embeddings_list, dim=1)
