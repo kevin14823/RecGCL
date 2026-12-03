@@ -107,4 +107,6 @@ python run_recbole_gnn.py -m RecGCL -d ml-1m \
   --epochs=2 --warm_up_step=1
 ```
 
+With `--divide=True`, the evaluator ranks users by their training interaction counts and keeps their group fixed for validation and test. The default head group is the most active 10% (`--HT_ratio=0.1`), with ties broken by internal user ID. Early stopping uses overall `ndcg@10` by default. Set `--valid_metric=head/ndcg@10` or `--valid_metric=tail/ndcg@10` to select a checkpoint for that group. The group scores reported above come from the archived evaluation protocol.
+
 Omit the two command-line overrides above to use the RecGCL defaults of up to 100 training epochs with a 20-epoch warm-up. To change the limit for a single run, pass an option such as `--epochs=150`. Validation can stop training earlier. The archived MovieLens run used up to 300 epochs, a 20-epoch warm-up, evaluation every 10 epochs, and 1,000 clusters. [Model settings](recbole_gnn/properties/model/RecGCL.yaml) · [MovieLens run configuration](log/RecGCL/RecGCL-ml-1m.log)
