@@ -27,6 +27,7 @@ class RecGCL(GeneralGraphRecommender):
         self.n_layers = config['n_layers']          # int type: the layer num of the base model
         self.reg_weight = config['reg_weight']      # float32 type: the weight decay for l2 normalization
 
+        self.require_pow = config['require_pow']
         self.eps = config['eps']
         self.ssl_temp = config['ssl_temp']
         self.ssl_reg = config['ssl_reg']
@@ -223,7 +224,9 @@ class RecGCL(GeneralGraphRecommender):
         u_ego_embeddings = self.user_embedding(user)
         pos_ego_embeddings = self.item_embedding(pos_item)
         neg_ego_embeddings = self.item_embedding(neg_item)
-        reg_loss = self.reg_loss(u_ego_embeddings, pos_ego_embeddings, neg_ego_embeddings)
+        reg_loss = self.reg_loss(
+            u_ego_embeddings, pos_ego_embeddings, neg_ego_embeddings, require_pow=self.require_pow
+        )
 
         return mf_loss + self.reg_weight * reg_loss, ssl_loss, proto_loss
 
