@@ -225,6 +225,12 @@ class RecGCLTrainer(Trainer):
         if saved and self.start_epoch >= self.epochs:
             self._save_checkpoint(-1)
 
+        warm_up = self.config["warm_up_step"]
+        if 0 < self.start_epoch <= warm_up:
+            # Older checkpoints may contain validation state from warm-up.
+            self.best_valid_score = -math.inf if self.valid_metric_bigger else math.inf
+            self.best_valid_result = None
+            self.cur_step = 0
         self.eval_collector.data_collect(train_data)
 
         for epoch_idx in range(self.start_epoch, self.epochs):
@@ -252,16 +258,13 @@ class RecGCLTrainer(Trainer):
                     if verbose:
                         self.logger.info(update_output)
                 continue
-            if (epoch_idx + 1) % self.eval_step == 0:
+            # Ensure a full-objective checkpoint when all scheduled validations
+            # fall in warm-up. Short warm-up-only runs report the final epoch.
+            final_epoch = epoch_idx + 1 == self.epochs
+            last_scheduled = self.epochs - self.epochs % self.eval_step
+            if (epoch_idx + 1) % self.eval_step == 0 or (final_epoch and last_scheduled <= warm_up):
                 valid_start_time = time()
                 valid_score, valid_result = self._valid_epoch(valid_data, show_progress=show_progress)
-                self.best_valid_score, self.cur_step, stop_flag, update_flag = early_stopping(
-                    valid_score,
-                    self.best_valid_score,
-                    self.cur_step,
-                    max_step=self.stopping_step,
-                    bigger=self.valid_metric_bigger
-                )
                 valid_end_time = time()
                 valid_score_output = (set_color("epoch %d evaluating", 'green') + " [" + set_color("time", 'blue')
                                     + ": %.2fs, " + set_color("valid_score", 'blue') + ": %f]") % \
@@ -272,6 +275,23 @@ class RecGCLTrainer(Trainer):
                     self.logger.info(valid_result_output)
                 self.tensorboard.add_scalar('Vaild_score', valid_score, epoch_idx)
 
+                if epoch_idx < warm_up:
+                    if final_epoch:
+                        self.logger.info("Warm-up-only run: using the final epoch for evaluation.")
+                        self.best_valid_score, self.best_valid_result = valid_score, valid_result
+                        if saved:
+                            self._save_checkpoint(epoch_idx)
+                    if callback_fn:
+                        callback_fn(epoch_idx, valid_score)
+                    continue
+
+                self.best_valid_score, self.cur_step, stop_flag, update_flag = early_stopping(
+                    valid_score,
+                    self.best_valid_score,
+                    self.cur_step,
+                    max_step=self.stopping_step,
+                    bigger=self.valid_metric_bigger
+                )
                 if update_flag:
                     if saved:
                         self._save_checkpoint(epoch_idx)
