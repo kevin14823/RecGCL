@@ -41,6 +41,13 @@ class DataStruct(object):
     def set(self, name: str, value):
         self._data_dict[name] = value
 
+    def evaluation_rows(self):
+        """Resources aligned with evaluation examples, excluding training statistics."""
+        return {
+            key: value for key, value in self._data_dict.items()
+            if key.startswith("rec.") or key == "data.label"
+        }
+
     def update_tensor(self, name: str, value: torch.Tensor):
         if name not in self._data_dict:
             self._data_dict[name] = value.cpu().clone().detach()
@@ -82,6 +89,23 @@ class Collector(object):
             train_data (AbstractDataLoader): the training dataloader which contains the training data.
 
         """
+        if self.config["divide"]:
+            ratio = self.config["HT_ratio"]
+            if not 0 < ratio < 1:
+                raise ValueError("HT_ratio must be between 0 and 1 (exclusive)")
+            dataset = train_data.dataset
+            user_ids = dataset.inter_feat[self.config["USER_ID_FIELD"]].cpu()
+            counts = torch.bincount(user_ids, minlength=dataset.user_num)
+            counts[0] = 0  # RecBole reserves ID 0 for padding.
+            active = counts.nonzero(as_tuple=True)[0]
+            if not active.numel():
+                raise ValueError("Head/tail evaluation requires users in the training split")
+            # Break ties by ascending internal user ID, independent of batch order.
+            order = counts[active].argsort(descending=True, stable=True)
+            head_size = max(1, int(ratio * active.numel()))
+            self.head_users = torch.zeros_like(counts, dtype=torch.bool)
+            self.head_users[active[order[:head_size]]] = True
+
         if self.register.need("data.num_items"):
             item_id = self.config["ITEM_ID_FIELD"]
             self.data_struct.set("data.num_items", train_data.dataset.num(item_id))
@@ -140,6 +164,7 @@ class Collector(object):
         interaction,
         positive_u: torch.Tensor,
         positive_i: torch.Tensor,
+        row_idx=None,
     ):
         """Collect the evaluation resource from batched eval data and batched model output.
         Args:
@@ -148,6 +173,15 @@ class Collector(object):
             positive_u(Torch.Tensor): the row index of positive items for each user.
             positive_i(Torch.Tensor): the positive item id for each user.
         """
+        if self.config["divide"]:
+            user_ids = interaction[self.config["USER_ID_FIELD"]].cpu()
+            if row_idx is not None and scores_tensor.ndim == 2:
+                # Sampled ranking has multiple candidate interactions per score row.
+                row_users = user_ids.new_empty(scores_tensor.size(0))
+                row_users[row_idx.cpu()] = user_ids
+                user_ids = row_users
+            self.data_struct.update_tensor("rec.is_head", self.head_users[user_ids])
+
         if self.register.need("rec.items"):
             # get topk
             _, topk_idx = torch.topk(
@@ -220,7 +254,7 @@ class Collector(object):
         And reset some of outdated resource.
         """
         returned_struct = copy.deepcopy(self.data_struct)
-        for key in ["rec.topk", "rec.meanrank", "rec.score", "rec.items", "data.label"]:
+        for key in ["rec.topk", "rec.meanrank", "rec.score", "rec.items", "rec.is_head", "data.label"]:
             if key in self.data_struct:
                 del self.data_struct[key]
         return returned_struct
