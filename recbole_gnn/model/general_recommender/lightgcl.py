@@ -117,7 +117,7 @@ class LightGCL(GeneralRecommender):
         return x
 
     def sparse_dropout(self, matrix, dropout):
-        if dropout == 0.0:
+        if not self.training or dropout == 0.0:
             return matrix
         indices = matrix.indices()
         values = F.dropout(matrix.values(), p=dropout)
