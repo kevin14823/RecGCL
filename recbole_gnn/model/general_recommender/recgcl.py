@@ -153,12 +153,16 @@ class RecGCL(GeneralGraphRecommender):
 
         alignment_loss = ((norm_user_embeddings - norm_item_embeddings)**2).sum(dim=1).mean()
 
-        batch_user_norm = F.normalize(user_embeddings, dim=1)
-        dist_mat = torch.cdist(batch_user_norm, batch_user_norm, p=2)
-        exp_neg_dist = torch.exp(-2 * (dist_mat ** 2))
-        eye_mask = torch.eye(exp_neg_dist.size(0), device=exp_neg_dist.device)
-        exp_neg_dist = exp_neg_dist * (1 - eye_mask)
-        uniformity_loss_user = torch.log(exp_neg_dist.sum() / (batch_user_norm.size(0) ** 2))
+        batch_size = norm_user_embeddings.size(0)
+        if batch_size > 1:
+            distances = torch.cdist(norm_user_embeddings, norm_user_embeddings)
+            similarities = torch.exp(-2 * distances.square())
+            diagonal = torch.eye(batch_size, dtype=torch.bool, device=similarities.device)
+            pair_sum = similarities.masked_fill(diagonal, 0).sum()
+            uniformity_loss_user = (pair_sum / (batch_size * (batch_size - 1))).log()
+        else:
+            # A singleton still contributes to alignment and prototype learning.
+            uniformity_loss_user = alignment_loss.new_zeros(())
 
         alignment_uniformity_loss = self.alpha_align * alignment_loss + self.alpha_uniform * uniformity_loss_user
 
