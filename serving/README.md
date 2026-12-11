@@ -31,3 +31,18 @@ python -m serving.benchmark_retrieval artifacts/ml-1m-v1
 Search defaults to exact FlatIP. Use `--method hnsw` for approximate retrieval or `--method matmul` for the NumPy reference. Inputs and results use the dataset's original string IDs. The search removes training history, requests more candidates when necessary and returns at most the available unseen catalog. Scores are unnormalized inner products. An unknown user raises a lookup error for the API layer to handle.
 
 The benchmark uses the same queries and history filter for all three methods. Recall is the mean fraction of exact top-k item IDs recovered per user with at least one eligible item. It measures retrieval agreement. Latency includes filtering, ID conversion and any candidate expansion, with one CPU thread and warmed indexes. Index loading and construction are excluded from reported query latency. Tied scores at the cutoff can yield equally scoring alternatives.
+
+## Serve recommendations over HTTP
+
+From the repository root, use Python 3.10+ and a snapshot with its Phase 2 index. The API loads the vectors and index once per worker at startup. You can run it in a separate environment from training.
+
+```sh
+python -m pip install -r serving/requirements-api.txt
+python -m uvicorn serving.app:app --host 127.0.0.1 --port 8000
+```
+
+Open <http://127.0.0.1:8000/docs> to try a query, or visit <http://127.0.0.1:8000/recommend?user_id=1&k=10> for JSON. Replace `1` with a user ID from the snapshot. On Windows CMD, set `RECGCL_SNAPSHOT` with `set "RECGCL_SNAPSHOT=C:\path\to\snapshot"` before starting the server. The default directory is `artifacts/ml-1m-v1`. Set `RECGCL_METHOD=hnsw` to use a prebuilt HNSW index. The default is `flat`.
+
+`GET /recommend` accepts an original string `user_id` and an optional integer `k` (1–100, default 10). The JSON response contains the user ID and an ordered `recommendations` array. Each entry contains an original `item_id` and its inner-product `score`. The list can be shorter than requested, including empty, when the user has exhausted the catalog. An unknown user returns HTTP 404. Invalid parameters return HTTP 422. A missing snapshot or required index prevents startup.
+
+To run the API and retrieval tests, install `httpx` in the API environment and run `python -m unittest serving.test_api serving.test_retrieval` from the repository root.
