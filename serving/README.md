@@ -47,8 +47,6 @@ Open <http://127.0.0.1:8000/docs> to try a query, or visit <http://127.0.0.1:800
 
 For a new user ID or a mapped user with no training history, the API returns HTTP 200 with `strategy="popularity"`. The score is the number of distinct training users who interacted with that item. Each worker computes this ranking once when loading the snapshot. Ties follow internal item row order. Only items with observed training interactions qualify, so a small catalog may yield fewer than `k` results. Try `/recommend?user_id=new-viewer&k=3` on a MovieLens snapshot.
 
-To run the API and retrieval tests, install `httpx` in the API environment and run `python -m unittest serving.test_api serving.test_retrieval` from the repository root.
-
 ## Diversify the personalized list
 
 Compare `/recommend?user_id=1&k=10` with `/recommend?user_id=1&k=10&mmr_lambda=0.5`.
@@ -57,8 +55,6 @@ For a user with training history, the latter retrieves 50 unseen candidates and 
 The first pick is the best retrieved item. For each following pick, maximize
 `lambda * relevance - (1 - lambda) * max_similarity_to_selected`.
 Relevance is the original inner product scaled to [0, 1] within the pool (zero for tied constant scores). Similarity is item-embedding cosine mapped from [-1, 1] to [0, 1]; a zero vector has cosine zero. Ties preserve retrieval order. A smaller weight favors diversity; omitting the parameter or setting it to 1 preserves the original retrieval. For a reranked response, `strategy` is `recgcl_mmr` and each `score` is still the original RecGCL inner product, so scores can appear out of descending order.
-
-Run the serving tests with `python -m unittest serving.test_retrieval serving.test_api serving.test_reranking`.
 
 ## Benchmark quality and serving speed
 
@@ -90,3 +86,17 @@ python -m serving.benchmark_http artifacts/ml-1m-eval --clients 1 4 8 --requests
 ```
 
 Each run uses the same seeded warm-user workload. Each client reuses one warmed loopback HTTP connection with one request in flight. QPS is completed requests divided by wall time. Latency includes the local HTTP round trip and JSON decoding. One run on the subset above at four clients measured 2,566 QPS and 2.22 ms P95 for the original ordering, and 1,523 QPS and 3.62 ms P95 with MMR weight 0.5. Timings depend on hardware and load. To measure ANN agreement and in-process latency separately, build the HNSW index and run `serving.benchmark_retrieval` as shown above (requires `threadpoolctl`).
+
+
+## Run the serving test suite
+
+From the repository root, use a fresh Python 3.10+ environment. On Windows CMD:
+
+```bat
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r serving/requirements-test.txt
+python -m unittest discover -s serving -t . -v
+```
+
+On Linux or macOS use `source .venv/bin/activate` for the activation step. Discovery includes the retrieval, API, MMR, metric and end-to-end tests. The end-to-end case creates a tiny deterministic snapshot in a temporary directory, builds FlatIP and HNSW through the CLI, then queries the running HTTP API on a free loopback port. Expected item IDs and scores are derived from the fixture's two-dimensional vectors. The suite runs on CPU with no checkpoint, dataset download or running service required.
