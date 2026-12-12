@@ -54,8 +54,18 @@ def check_scores(directory, model, train):
     return len(sample)
 
 
+def interaction_history(dataset, exclude=()):
+    rows = [set() for _ in range(dataset.user_num)]
+    users = dataset.inter_feat[dataset.uid_field].tolist()
+    items = dataset.inter_feat[dataset.iid_field].tolist()
+    for uid, iid in zip(users, items):
+        if (uid, iid) not in exclude:
+            rows[uid].add(iid)
+    return [sorted(seen) for seen in rows]
+
+
 @torch.no_grad()
-def export(checkpoint, destination, dataset_dir=None):
+def export(checkpoint, destination, dataset_dir=None, include_test=False):
     if destination.exists():
         raise FileExistsError(f"Choose a new output directory: {destination}")
     state = torch.load(checkpoint, map_location="cpu", weights_only=False)
@@ -81,8 +91,10 @@ def export(checkpoint, destination, dataset_dir=None):
             config[key] = None
         config["save_dataset"] = config["save_dataloaders"] = False
         init_seed(config["seed"], config["reproducibility"])
-        loaders, _ = prepare_experiment_data(config, create_dataset(config))
+        loaders, noise_pairs = prepare_experiment_data(config, create_dataset(config))
         train = loaders[0].dataset
+        if include_test:
+            test_items = interaction_history(loaders[2].dataset, set(map(tuple, noise_pairs)))
         del loaders
     model = RecGCL(config, train)
     model.load_state_dict(state["state_dict"])
@@ -108,12 +120,9 @@ def export(checkpoint, destination, dataset_dir=None):
             for name, field in (("users", train.uid_field), ("items", train.iid_field))
         }
         write_json(stage / "id_mapping.json", mapping)
-        history = [set() for _ in range(train.user_num)]
-        user_ids = train.inter_feat[train.uid_field].tolist()
-        item_ids = train.inter_feat[train.iid_field].tolist()
-        for uid, iid in zip(user_ids, item_ids):
-            history[uid].add(iid)
-        write_json(stage / "user_history.json", [sorted(seen) for seen in history])
+        write_json(stage / "user_history.json", interaction_history(train))
+        if include_test:
+            write_json(stage / "test_items.json", test_items)
         checked = check_scores(stage, model, train)
         write_json(stage / "manifest.json", {
             "format_version": 1, "model": "RecGCL", "dataset": config["dataset"],
@@ -132,8 +141,10 @@ def main():
     parser.add_argument("--checkpoint", type=Path, required=True, help="Local RecGCL .pth file")
     parser.add_argument("--output", type=Path, required=True, help="New output directory")
     parser.add_argument("--dataset-dir", type=Path, help="Original dataset folder, e.g. dataset/ml-1m")
+    parser.add_argument("--include-test", action="store_true",
+                        help="Include offline test positives for serving benchmarks")
     args = parser.parse_args()
-    export(args.checkpoint, args.output, args.dataset_dir)
+    export(args.checkpoint, args.output, args.dataset_dir, args.include_test)
 
 
 if __name__ == "__main__":
