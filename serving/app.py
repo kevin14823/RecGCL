@@ -2,10 +2,12 @@
 
 import os
 from contextlib import asynccontextmanager
+from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, Query, Request
 from pydantic import BaseModel
 
+from .cold_start import popular_items
 from .retrieval import Retrieval
 
 
@@ -16,6 +18,7 @@ class Recommendation(BaseModel):
 
 class RecommendationList(BaseModel):
     user_id: str
+    strategy: Literal["recgcl", "popularity"]
     recommendations: list[Recommendation]
 
 
@@ -25,27 +28,35 @@ async def lifespan(app: FastAPI):
     method = os.environ.get("RECGCL_METHOD", "flat")
     retrieval = Retrieval(snapshot, method)
     retrieval.load()
+    app.state.popular = popular_items(retrieval.history, retrieval.item_ids)
     app.state.retrieval = retrieval
     try:
         yield
     finally:
         del app.state.retrieval
+        del app.state.popular
 
 
 app = FastAPI(title="RecGCL Recommendation API", lifespan=lifespan)
 
 
 @app.get("/recommend", response_model=RecommendationList)
-def recommend(request: Request, user_id: str = Query(min_length=1),
+def recommend(request: Request, user_id: str = Query(min_length=1, pattern=r"\S"),
               k: int = Query(default=10, ge=1, le=100)):
-    """Rank up to k unseen items for an original dataset user ID."""
+    """Return personalized items or training-set popularity for a new user."""
     retrieval = request.app.state.retrieval
-    if user_id not in retrieval.rows:
-        raise HTTPException(status_code=404, detail="Unknown user ID")
+    row = retrieval.rows.get(user_id)
+    if row is None or not retrieval.history[row]:
+        strategy = "popularity"
+        hits = request.app.state.popular[:k]
+    else:
+        strategy = "recgcl"
+        hits = retrieval.search(user_id, k)
     return RecommendationList(
         user_id=user_id,
+        strategy=strategy,
         recommendations=[
             Recommendation(item_id=item_id, score=score)
-            for item_id, score in retrieval.search(user_id, k)
+            for item_id, score in hits
         ],
     )

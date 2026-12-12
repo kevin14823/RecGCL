@@ -28,7 +28,7 @@ python -m serving.retrieval search artifacts/ml-1m-v1 --user 1 --k 10
 python -m serving.benchmark_retrieval artifacts/ml-1m-v1
 ```
 
-Search defaults to exact FlatIP. Use `--method hnsw` for approximate retrieval or `--method matmul` for the NumPy reference. Inputs and results use the dataset's original string IDs. The search removes training history, requests more candidates when necessary and returns at most the available unseen catalog. Scores are unnormalized inner products. An unknown user raises a lookup error for the API layer to handle.
+Search defaults to exact FlatIP. Use `--method hnsw` for approximate retrieval or `--method matmul` for the NumPy reference. Inputs and results use the dataset's original string IDs. The search removes training history, requests more candidates when necessary and returns at most the available unseen catalog. Scores are unnormalized inner products. Direct retrieval requires a known user. The HTTP API also handles cold users.
 
 The benchmark uses the same queries and history filter for all three methods. Recall is the mean fraction of exact top-k item IDs recovered per user with at least one eligible item. It measures retrieval agreement. Latency includes filtering, ID conversion and any candidate expansion, with one CPU thread and warmed indexes. Index loading and construction are excluded from reported query latency. Tied scores at the cutoff can yield equally scoring alternatives.
 
@@ -43,6 +43,8 @@ python -m uvicorn serving.app:app --host 127.0.0.1 --port 8000
 
 Open <http://127.0.0.1:8000/docs> to try a query, or visit <http://127.0.0.1:8000/recommend?user_id=1&k=10> for JSON. Replace `1` with a user ID from the snapshot. On Windows CMD, set `RECGCL_SNAPSHOT` with `set "RECGCL_SNAPSHOT=C:\path\to\snapshot"` before starting the server. The default directory is `artifacts/ml-1m-v1`. Set `RECGCL_METHOD=hnsw` to use a prebuilt HNSW index. The default is `flat`.
 
-`GET /recommend` accepts an original string `user_id` and an optional integer `k` (1–100, default 10). The JSON response contains the user ID and an ordered `recommendations` array. Each entry contains an original `item_id` and its inner-product `score`. The list can be shorter than requested, including empty, when the user has exhausted the catalog. An unknown user returns HTTP 404. Invalid parameters return HTTP 422. A missing snapshot or required index prevents startup.
+`GET /recommend` accepts an original string `user_id` and an optional integer `k` (1–100, default 10). The JSON response contains the user ID, the serving `strategy`, and an ordered `recommendations` array of original item IDs and scores. With `strategy="recgcl"`, the score is the user–item inner product. A user who has already interacted with every item receives an empty list. Invalid parameters return HTTP 422. A missing snapshot or required index prevents startup.
+
+For a new user ID or a mapped user with no training history, the API returns HTTP 200 with `strategy="popularity"`. The score is the number of distinct training users who interacted with that item. Each worker computes this ranking once when loading the snapshot. Ties follow internal item row order. Only items with observed training interactions qualify, so a small catalog may yield fewer than `k` results. Try `/recommend?user_id=new-viewer&k=3` on a MovieLens snapshot.
 
 To run the API and retrieval tests, install `httpx` in the API environment and run `python -m unittest serving.test_api serving.test_retrieval` from the repository root.
