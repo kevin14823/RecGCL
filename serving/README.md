@@ -100,3 +100,27 @@ python -m unittest discover -s serving -t . -v
 ```
 
 On Linux or macOS use `source .venv/bin/activate` for the activation step. Discovery includes the retrieval, API, MMR, metric and end-to-end tests. The end-to-end case creates a tiny deterministic snapshot in a temporary directory, builds FlatIP and HNSW through the CLI, then queries the running HTTP API on a free loopback port. Expected item IDs and scores are derived from the fixture's two-dimensional vectors. The suite runs on CPU with no checkpoint, dataset download or running service required.
+
+## Run the API with Docker
+
+From the repository root, build the CPU image. Docker Desktop on Windows should use Linux containers.
+
+```sh
+docker build -t recgcl-api:local serving
+```
+
+Mount a Phase 1 snapshot containing the matching Phase 2 FlatIP index. The following command works in **Windows CMD**. Change the source directory if your export is elsewhere.
+
+```bat
+docker run --rm --name recgcl-api -p 127.0.0.1:8000:8000 --mount "type=bind,source=%cd%\artifacts\ml-1m-v1,target=/snapshot,readonly" recgcl-api:local
+```
+
+On Linux or macOS:
+
+```sh
+docker run --rm --name recgcl-api -p 127.0.0.1:8000:8000 --mount "type=bind,source=$PWD/artifacts/ml-1m-v1,target=/snapshot,readonly" recgcl-api:local
+```
+
+Open <http://127.0.0.1:8000/docs> to query the service. For example, `/recommend?user_id=1&k=10` returns ten results if the catalog has enough unseen items. Add `-e RECGCL_METHOD=hnsw` before the image name to use an existing HNSW index. On Linux, the mounted directory and its files must be readable by UID 10001. Stop the service with Ctrl+C.
+
+The image contains only the serving code and API dependencies. It loads the snapshot once at startup. To serve another trained model, restart the container with the new export mounted at the same path. A missing or stale index fails startup and the error appears in the container log.
