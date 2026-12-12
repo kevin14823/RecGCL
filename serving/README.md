@@ -59,3 +59,34 @@ The first pick is the best retrieved item. For each following pick, maximize
 Relevance is the original inner product scaled to [0, 1] within the pool (zero for tied constant scores). Similarity is item-embedding cosine mapped from [-1, 1] to [0, 1]; a zero vector has cosine zero. Ties preserve retrieval order. A smaller weight favors diversity; omitting the parameter or setting it to 1 preserves the original retrieval. For a reranked response, `strategy` is `recgcl_mmr` and each `score` is still the original RecGCL inner product, so scores can appear out of descending order.
 
 Run the serving tests with `python -m unittest serving.test_retrieval serving.test_api serving.test_reranking`.
+
+## Benchmark quality and serving speed
+
+Use the training environment to create a fresh evaluation export. The optional test label file is for offline scoring. The API never reads it.
+
+```sh
+python -m serving.export_embeddings --checkpoint "saved/RecGCL-example.pth" --dataset-dir "dataset/ml-1m" --output "artifacts/ml-1m-eval" --include-test
+python -m serving.retrieval build artifacts/ml-1m-eval --method flat
+python -m serving.benchmark_quality artifacts/ml-1m-eval --k 10 --weights 1 .75 .5 .25 0
+```
+
+The exporter rebuilds the checkpoint's data split and saves distinct test items per internal user row, excluding any injected misclicks. The quality benchmark evaluates warm users with at least one eligible test item. It applies the live service's training-history filter to both candidates and targets. Validation interactions stay eligible. Recall and binary NDCG are averaged over users. ILD averages pairwise item-vector cosine distance within each list and then across users with at least two results. These metrics describe personalized serving with a fixed training snapshot. Use validation data for selecting a deployment weight.
+
+A two-epoch MovieLens 1M subset checkpoint (30,000 interactions, 202 users, 2,845 items, noise off) yielded 2,912 eligible test pairs. All five settings used the same exact FlatIP candidate pool. The first row reports the original ordering. These are engineering benchmark results for this subset.
+
+| MMR weight | Recall@10 | NDCG@10 | ILD@10 |
+| ---: | ---: | ---: | ---: |
+| 1.00 | 0.065588 | 0.103230 | 0.108545 |
+| 0.75 | 0.064070 | 0.102805 | 0.110027 |
+| 0.50 | 0.063307 | 0.101628 | 0.112063 |
+| 0.25 | 0.064958 | 0.102400 | 0.126411 |
+| 0.00 | 0.041573 | 0.066515 | 0.221476 |
+
+For HTTP timings, start one Uvicorn worker as described above, pointing `RECGCL_SNAPSHOT` at the benchmark export. Set `OMP_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1` before starting the server to reproduce the thread limits. In a second terminal run:
+
+```sh
+python -m serving.benchmark_http artifacts/ml-1m-eval --clients 1 4 8 --requests 600
+python -m serving.benchmark_http artifacts/ml-1m-eval --clients 1 4 8 --requests 600 --weight .5
+```
+
+Each run uses the same seeded warm-user workload. Each client reuses one warmed loopback HTTP connection with one request in flight. QPS is completed requests divided by wall time. Latency includes the local HTTP round trip and JSON decoding. One run on the subset above at four clients measured 2,566 QPS and 2.22 ms P95 for the original ordering, and 1,523 QPS and 3.62 ms P95 with MMR weight 0.5. Timings depend on hardware and load. To measure ANN agreement and in-process latency separately, build the HNSW index and run `serving.benchmark_retrieval` as shown above (requires `threadpoolctl`).
