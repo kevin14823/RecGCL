@@ -64,6 +64,22 @@ class RecommendationApiTest(unittest.TestCase):
                         "user_id": user, "strategy": "popularity", "recommendations": expected[:k],
                     })
 
+    def test_mmr_api_modes(self):
+        self.engine.build()
+        with TestClient(app) as client:
+            def query(user, weight):
+                return client.get("/recommend", params={"user_id": user, "mmr_lambda": weight})
+            warm = query("007", 0.5)
+            self.assertEqual(warm.status_code, 200)
+            self.assertEqual(warm.json()["strategy"], "recgcl_mmr")
+            self.assertEqual([hit["item_id"] for hit in warm.json()["recommendations"]], ["b", "c"])
+            self.assertEqual(query("done", 0).json()["recommendations"], [])
+            self.assertEqual(query("unknown", 0.5).json()["strategy"], "popularity")
+            self.assertEqual(query("007", 1).json(),
+                             client.get("/recommend", params={"user_id": "007"}).json())
+            for weight in (-0.1, 1.1, "nan"):
+                self.assertEqual(query("007", weight).status_code, 422)
+
     def test_counts_distinct_users_and_excludes_padding_and_unobserved_items(self):
         ids = [None, "a", "b", "unused"]
         self.assertEqual(popular_items([[3], [0, 2, 2], [1]], ids), [("a", 1), ("b", 1)])

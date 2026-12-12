@@ -48,3 +48,14 @@ Open <http://127.0.0.1:8000/docs> to try a query, or visit <http://127.0.0.1:800
 For a new user ID or a mapped user with no training history, the API returns HTTP 200 with `strategy="popularity"`. The score is the number of distinct training users who interacted with that item. Each worker computes this ranking once when loading the snapshot. Ties follow internal item row order. Only items with observed training interactions qualify, so a small catalog may yield fewer than `k` results. Try `/recommend?user_id=new-viewer&k=3` on a MovieLens snapshot.
 
 To run the API and retrieval tests, install `httpx` in the API environment and run `python -m unittest serving.test_api serving.test_retrieval` from the repository root.
+
+## Diversify the personalized list
+
+Compare `/recommend?user_id=1&k=10` with `/recommend?user_id=1&k=10&mmr_lambda=0.5`.
+For a user with training history, the latter retrieves 50 unseen candidates and returns 10 in greedy maximal marginal relevance (MMR) order. The pool size is `max(50, k)`, limited by the eligible catalog. Cold users keep the popularity ranking.
+
+The first pick is the best retrieved item. For each following pick, maximize
+`lambda * relevance - (1 - lambda) * max_similarity_to_selected`.
+Relevance is the original inner product scaled to [0, 1] within the pool (zero for tied constant scores). Similarity is item-embedding cosine mapped from [-1, 1] to [0, 1]; a zero vector has cosine zero. Ties preserve retrieval order. A smaller weight favors diversity; omitting the parameter or setting it to 1 preserves the original retrieval. For a reranked response, `strategy` is `recgcl_mmr` and each `score` is still the original RecGCL inner product, so scores can appear out of descending order.
+
+Run the serving tests with `python -m unittest serving.test_retrieval serving.test_api serving.test_reranking`.
